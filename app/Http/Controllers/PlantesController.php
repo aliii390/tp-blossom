@@ -2,10 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Interfaces\PlanteRepoInterface;
 use App\Models\Plantes;
+use App\Repositories\PlanteRepository;
 use App\Traits\HttpResponses;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 
 class PlantesController extends Controller
 {
@@ -37,10 +40,10 @@ class PlantesController extends Controller
 
 
     
-    public function index(Request $request)
+    public function index(Request $request, PlanteRepoInterface $planteRepo)
     {
 
-        $plantes = Plantes::all();
+        $plantes = $planteRepo->getAllPlante();
         return $this->success($plantes);
     }
 
@@ -63,7 +66,7 @@ class PlantesController extends Controller
  * )
  */
 
-    public function store(Request $request)
+    public function store(Request $request, PlanteRepoInterface $planteRepo)
     {
 
         $validatedData = $request->validate([
@@ -73,7 +76,7 @@ class PlantesController extends Controller
 
         ]);
 
-        $plante = Plantes::create([
+        $plante = $planteRepo->createPlante([
             'common_name' => $validatedData['common_name'],
             'watering_general_benchmark' => $validatedData['watering_general_benchmark'],
 
@@ -98,10 +101,11 @@ class PlantesController extends Controller
  * )
  */
 
-    public function show($name)
+    public function show($name, PlanteRepository $planteRepo)
     {
 
-        $plant = Plantes::where('common_name', $name)->first();
+        $plant = $planteRepo->findByPlante($name);
+      
         if (!$plant) {
             return $this->error(null, 'dégage pas de plante', 404);
         }
@@ -122,10 +126,10 @@ class PlantesController extends Controller
  * )
  */
 
-   public function destroy($id)
+   public function destroy($id, PlanteRepoInterface $planteRepo)
 {
 
-    $plante = Plantes::findOrFail($id); 
+    $plante = $planteRepo->delete($id); 
     $plante->delete(); 
 
     if(!$plante){
