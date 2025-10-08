@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Interfaces\MeteoServiceInterface;
 use App\Models\Plantes;
 use App\Traits\HttpResponses;
 use Illuminate\Http\Request;
@@ -10,6 +11,14 @@ use Illuminate\Http\Request;
 class UserPlantController extends Controller
 {
     use HttpResponses;
+    
+    private $meteoService;
+    
+    public function __construct(MeteoServiceInterface $meteoService)
+    {
+        $this->meteoService = $meteoService;
+    }
+    
      /**
      * @OA\GET(
      *     path="/user/plants",
@@ -21,21 +30,26 @@ class UserPlantController extends Controller
      * )
      */
 
+
+
+  public function index(Request $request)
+{
+    $user = $request->user();
+    // withPivot pour recupe la ville
+    $plants = $user->plantes()->withPivot('ville')->get();
     
-  
-
-
-    
-
-
-    public function index(Request $request){
-
-        $user = $request->user();
-        $plants = $user->plantes;
-
-        return $this->success($plants);
-
+    foreach($plants as $plant) {
+        if($plant->pivot->ville) {
+            $meteo = $this->meteoService->getMeteo($plant->pivot->ville, 1);
+            $plant->current_humidity = $meteo[0]['avghumidity'] ?? null;
+            
+            $benchmarks = json_decode($plant->watering_general_benchmark, true);
+            $plant->needs_water = $this->besoinDeau($plant->current_humidity, $benchmarks);
+        }
     }
+
+    return $this->success($plants);
+}
 
 
       /**
@@ -52,25 +66,36 @@ class UserPlantController extends Controller
      * )
      */
 
-       public function store(Request $request){
+public function store(Request $request)
+{
+    $validated = $request->validate([
+        'common_name' => 'required|string|max:255',
+        'watering_general_benchmark' => 'required|array',
+        'ville' => 'required|string|max:255'
+    ]);
 
-        $validated = $request->validate([
-            'common_name' => 'required|string|max:255',
-            'watering_general_benchmark' => 'required|array',
-        ]);
+    $user = $request->user();
 
-        $user = $request->user();
+    $plant = Plantes::create([
+        'common_name' => $request->common_name,
+        'watering_general_benchmark' => json_encode($request->watering_general_benchmark),
+    ]);
 
-        $plant = Plantes::create([
-            'common_name' => $request->common_name,
-            'watering_general_benchmark' => json_encode($request->watering_general_benchmark),
-        ]);
+    // je recup la ville de l'user
+    $user->plantes()->attach($plant->id, ['ville' => $request->ville]);
 
-        // Attach the plant to the user (many-to-many)
-        $user->plantes()->attach($plant->id);
-
-        return $this->success($plant, "Plant succesfully created by user " . $user->name, 201);
+    // Récupérer la plante avec les données de la relation
+    $plant = $user->plantes()->withPivot('ville')->find($plant->id);
+    
+    // ajoute la meteo pour une nouvelle plante
+    if($plant->pivot->ville) {
+        $meteo = $this->meteoService->getMeteo($plant->pivot->ville, 1);
+        $plant->current_humidity = $meteo[0]['avghumidity'] ?? null;
+        $plant->needs_water = $this->besoinDeau($plant->current_humidity, json_decode($plant->watering_general_benchmark, true));
     }
+    
+    return $this->success($plant, "plante créer par " . $user->name, 201);
+}
 
 
     /**
@@ -93,11 +118,24 @@ class UserPlantController extends Controller
         if (!$plant) {
             return $this->error(null, 'plante non trouver', 404);
         }
-        // Detach the plant from the user before deleting
+       
         $user->plantes()->detach($plant->id);
         $plant->delete();
         return $this->success(null, 'plante supprimer', 201);
-
     }
 
+    private function besoinDeau($humiditeActuelle, $benchmarks)
+    {
+    // si l humidite est bas la plante a besoin d'eau
+    if ($humiditeActuelle < 40) {
+        return true;
+    }
+    
+    // si l humidite est haut la plante a pas besoin d'eau
+    if ($humiditeActuelle > 80) {
+        return false;
+    }
+        $minHumidity = min($benchmarks);
+        return $humiditeActuelle < $minHumidity;
+    }
 }
